@@ -49,7 +49,7 @@ int main(int argc, char **argv) try {
       return string(argv[i]);
     };
     if (arg == "--help") {
-      puts(R"(Lumenox 0.1
+      puts(R"(Lumenox 0.1.1
  --profile 1080p50|1080p30|720p60  --device /dev/video0
  --window --vsync --limited --709 --bicubic
  --mute --input plughw:CARD=Capture,DEV=0 --output default --audio-ms 40

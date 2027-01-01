@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lumenox
+GenericName=HDMI Capture Viewer
+Comment=Choose a USB capture device and watch live HDMI video
+Exec="@LAUNCHER@"
+Icon=lumenox
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=HDMI;V4L2;MJPEG;Capture;

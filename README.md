@@ -1,4 +1,4 @@
-# Lumenox 0.1
+# Lumenox 0.1.1
 
 Low-latency HDMI preview for Linux. Reference setup is an iMac5,1 with a T7400,
 3 GB RAM, RV530 128 MB and a MacroSilicon 345f:2130 on USB 2.0. Use a
@@ -9,18 +9,47 @@ No recording, source switching during playback or automatic reconnect in 0.1.
 
 Close FFplay and other camera users. Run as your desktop user in the extracted folder.
 
-    ./install-debian.sh
+    sh install-debian.sh
     ./build/lumenox --check-gl
     ./build/lumenox --profile 1080p50
 
 The script uses sudo for apt, runs CTest, then installs ~/.local/bin/lumenox.
-Remove that binary to uninstall. No service or device rules are installed.
+See below for the other installed files. No service or device rules are installed.
 For a manual build with dependencies from install-debian.sh already present, run
 
     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     cmake --build build -j2
     ctest --test-dir build --output-on-failure
     ./build/lumenox --demo --window
+
+## Desktop launcher
+
+Choose Lumenox from the multimedia menu or run `~/.local/bin/lumenox-launcher`.
+The launcher uses FLTK 1.3. It scans accessible /dev/videoN nodes for
+single-plane streaming capture and MJPG. It excludes metadata-only nodes.
+It restores the selected device using a /dev/v4l/by-id symlink where available,
+otherwise the node number (which may change). With no saved match it prefers
+the USB3.0 Capture card name. Check the selection if multiple cards are attached.
+Refresh rescans after connecting a device. Check permissions and close other
+viewers if the list is empty. Enumeration cannot guarantee a particular
+resolution, frame rate or JPEG subsampling. ALSA device names are editable
+and independent of the selected video device.
+
+Start preview saves the choices to $XDG_CONFIG_HOME/lumenox/settings
+(default ~/.config/lumenox/settings) and replaces the launcher process with
+the sibling CLI via execv. The launcher needs Linux /proc and a writable
+configuration directory. Delete the settings file to reset preferences.
+The CLI ignores these preferences, including when launched with no arguments.
+Playback hotkeys affect only that session. Run from a terminal for errors
+and performance logs. Reopen the launcher to change profiles.
+
+The installer adds bin/lumenox, bin/lumenox-launcher,
+share/applications/lumenox.desktop and share/icons/hicolor/scalable/apps/lumenox.svg
+under ~/.local. Remove these four files to uninstall. The desktop entry uses
+the absolute install prefix. Reinstall after moving. For a CLI-only build
+without FLTK, configure with `-DLUMENOX_DESKTOP=OFF` in a separate build directory.
+
+## Playback controls
 
 F toggles fullscreen, B toggles luma filtering, R toggles full/limited range,
 C toggles 601/709, Q or Escape exits. Diagnostics go to stderr and the window
@@ -115,3 +144,17 @@ MMAP setup, dequeue/requeue and timestamp handling, and FFmpeg decoder in
 [OBS Studio 31.0.3](https://github.com/obsproject/obs-studio/tree/31.0.3/plugins/linux-v4l2)
 (v4l2-helpers.c, v4l2-input.c and v4l2-decoder.c). Lumenox uses native ioctls,
 TurboJPEG and arrival-based presentation without libobs.
+
+
+### 0.1.1 checks
+
+The launcher_config test checks settings round-trip, argument generation and
+V4L2 capability filtering without opening a display. For the graphical smoke
+test run `./build/lumenox-launcher --smoke` on X11. The window should appear
+briefly and exit. On a desktop, test with the card disconnected, attach it,
+click Refresh, launch 720p60 muted, quit and reopen to verify persistence.
+Validate the installed entry with desktop-file-validate from desktop-file-utils.
+
+The Debian 13 build environment passed CTest and the software GL check.
+Xvfb could not open its local socket here. Launcher appearance, real device
+discovery, menu integration and playback still need a physical desktop test.
