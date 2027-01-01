@@ -8,6 +8,7 @@
 #include <FL/Fl_Double_Window.H>
 #include <FL/Fl_Input.H>
 #include <FL/Fl_Return_Button.H>
+#include <FL/Fl_Value_Slider.H>
 #include <FL/fl_ask.H>
 #include <algorithm>
 #include <cstring>
@@ -25,15 +26,24 @@ using std::string;
 const char *profiles[] = {"1080p50", "1080p30", "720p60"};
 const char *flags[] = {"--window", "--vsync", "--bicubic",
                        "--mute",   "--709",   "--limited"};
+constexpr int buffers[] = {20, 40, 60, 100};
 struct Settings {
-  string device, input = "plughw:CARD=Capture,DEV=0", output = "default";
+  int volume = 100, buffer = 1;
+  bool meters = false;
+  string device, input = "auto", output = "default";
   int profile = 0, aspect = 0, sharp = 0;
   bool options[6]{};
   std::vector<string> arguments() const {
-    std::vector<string> args{
-        "--device", device,          "--profile", profiles[profile],
-        "--input",  input,           "--output",  output,
-        "--aspect", aspects[aspect], "--sharpen", std::to_string(sharp)};
+    std::vector<string> args{"--device",   device,
+                             "--profile",  profiles[profile],
+                             "--input",    input,
+                             "--output",   output,
+                             "--aspect",   aspects[aspect],
+                             "--sharpen",  std::to_string(sharp),
+                             "--audio-ms", std::to_string(buffers[buffer]),
+                             "--volume",   std::to_string(volume)};
+    if (meters)
+      args.emplace_back("--meters");
     for (int i = 0; i < 6; i++)
       if (options[i])
         args.emplace_back(flags[i]);
@@ -48,6 +58,16 @@ struct Settings {
       string key = line.substr(0, pos), v = line.substr(pos + 1);
       if (key == "device")
         device = v;
+      if (key == "volume" && !v.empty() && v.size() <= 3 &&
+          v.find_first_not_of("0123456789") == string::npos &&
+          std::stoi(v) <= 100)
+        volume = std::stoi(v);
+      if (key == "audio-ms")
+        for (int i = 0; i < 4; i++)
+          if (v == std::to_string(buffers[i]))
+            buffer = i;
+      if (key == "meters")
+        meters = v == "1";
       if (key == "input" && !v.empty())
         input = v;
       if (key == "output" && !v.empty())
@@ -71,6 +91,8 @@ struct Settings {
   }
   string encode() const {
     std::ostringstream s;
+    s << "volume=" << volume << "\naudio-ms=" << buffers[buffer]
+      << "\nmeters=" << meters << "\n";
     s << "aspect=" << aspects[aspect] << "\nsharpen=" << sharp
       << "\ndevice=" << device << "\nprofile=" << profiles[profile]
       << "\ninput=" << input << "\noutput=" << output << "\n";
@@ -158,6 +180,9 @@ int test() {
   Settings a;
   a.device = "/dev/video7";
   a.input = "plughw:CARD=X,DEV=0";
+  a.volume = 35;
+  a.buffer = 3;
+  a.meters = true;
   a.profile = 2;
   a.aspect = 2;
   a.sharp = 3;
@@ -175,7 +200,7 @@ int test() {
          b.arguments().back() != "--vsync";
 }
 struct Launcher {
-  Fl_Double_Window win{480, 468, "Lumenox"};
+  Fl_Double_Window win{480, 532, "Lumenox"};
   Fl_Box title{24, 14, 430, 36, "Lumenox"};
   Fl_Choice devices{24, 82, 332, 30, "Capture device"};
   Fl_Button refresh{364, 82, 92, 30, "Refresh"};
@@ -188,8 +213,11 @@ struct Launcher {
       sharp{248, 270, 208, 30, "Sharpening"};
   Fl_Input input{24, 338, 260, 28, "ALSA input"};
   Fl_Input output{296, 338, 160, 28, "ALSA output"};
-  Fl_Box status{24, 372, 432, 30};
-  Fl_Return_Button start{272, 412, 184, 36, "Start preview"};
+  Fl_Value_Slider gain{24, 398, 190, 28, "Volume (%)"};
+  Fl_Choice buffer{228, 398, 110, 28, "Buffer"};
+  Fl_Check_Button meters{348, 398, 108, 28, "Meters"};
+  Fl_Box status{24, 436, 432, 30};
+  Fl_Return_Button start{272, 476, 184, 36, "Start preview"};
   std::vector<Device> list;
   Settings prefs;
   void reload() {
@@ -224,6 +252,9 @@ struct Launcher {
     prefs.profile = mode.value();
     prefs.aspect = aspect.value();
     prefs.sharp = sharp.value();
+    prefs.volume = int(gain.value());
+    prefs.buffer = buffer.value();
+    prefs.meters = meters.value();
     prefs.input = input.value();
     prefs.output = output.value();
     if (prefs.input.empty() || prefs.output.empty()) {
@@ -269,6 +300,16 @@ struct Launcher {
     sharp.value(prefs.sharp);
     for (int i = 0; i < 6; i++)
       checks[i].value(prefs.options[i]);
+    gain.type(FL_HOR_NICE_SLIDER);
+    gain.bounds(0, 100);
+    gain.step(1);
+    gain.value(prefs.volume);
+    gain.align(FL_ALIGN_TOP_LEFT);
+    buffer.align(FL_ALIGN_TOP_LEFT);
+    buffer.add("20 ms|40 ms|60 ms|100 ms");
+    buffer.value(prefs.buffer);
+    meters.value(prefs.meters);
+    input.tooltip("auto matches USB audio to the selected video device");
     input.value(prefs.input.c_str());
     output.value(prefs.output.c_str());
     refresh.callback(

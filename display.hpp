@@ -6,6 +6,8 @@
 #include <GL/gl.h>
 #include <SDL2/SDL.h>
 struct Display {
+  bool meters = false;
+  int peaks[2]{};
   SDL_Window *w = nullptr;
   SDL_GLContext ctx = nullptr;
   GLuint tex[3]{}, program = 0;
@@ -176,6 +178,24 @@ void main(){
       }
     }
     check(glGetError() == GL_NO_ERROR, "OpenGL draw error");
+    if (meters) {
+      // Two pre-gain peak bars, left above right. No shader or font changes.
+      glEnable(GL_SCISSOR_TEST);
+      int width = std::min(180, std::max(0, x - 32));
+      for (int i = 0; i < 2; i++) {
+        glScissor(16, 28 - i * 11, width, 8);
+        glClearColor(.09, .13, .17, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glScissor(16, 28 - i * 11, width * peaks[i] / 32768, 8);
+        if (peaks[i] > 32000)
+          glClearColor(1, .38, .25, 1);
+        else
+          glClearColor(.42, .91, .78, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+      }
+      glClearColor(0, 0, 0, 0);
+      glDisable(GL_SCISSOR_TEST);
+    }
     SDL_GL_SwapWindow(w);
   }
 };

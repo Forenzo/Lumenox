@@ -1,4 +1,4 @@
-# Lumenox 0.1.2
+# Lumenox 0.1.3
 
 Low-latency HDMI preview for Linux. Reference setup is an iMac5,1 with a T7400,
 3 GB RAM, RV530 128 MB and a MacroSilicon 345f:2130 on USB 2.0. Use a
@@ -33,7 +33,7 @@ the USB3.0 Capture card name. Check the selection if multiple cards are attached
 Refresh rescans after connecting a device. Check permissions and close other
 viewers if the list is empty. Enumeration cannot guarantee a particular
 resolution, frame rate or JPEG subsampling. ALSA device names are editable
-and independent of the selected video device.
+and input auto follows the selected USB video device.
 
 Start preview saves the choices to $XDG_CONFIG_HOME/lumenox/settings
 (default ~/.config/lumenox/settings) and replaces the launcher process with
@@ -183,3 +183,39 @@ options. Offscreen Mesa GL 2.1 passed --check-gl in fit, stretch and crop
 with default filtering and with --bicubic --sharpen 2. The check requests
 a 960 x 600 window. Actual RV530 speed, picture quality, launcher appearance
 and real HDMI playback of this revision remain unverified.
+
+### 0.1.3 audio
+
+Close previous previews first. A running unmuted viewer normally owns the
+capture PCM exclusively. Start at low speaker volume, play a known stereo
+clip on the HDMI source and run
+
+    ~/.local/bin/lumenox --profile 1080p50 --input auto --audio-ms 100 --volume 35 --meters
+
+Auto finds the first capture PCM under the same physical USB parent in
+Linux sysfs. It never falls back to the system microphone. Saved explicit
+inputs still win. Enter auto in the launcher to opt into matching after an
+upgrade. For manual selection use the ALSA card ID, e.g.
+`--input plughw:CARD=Capture,DEV=0`. Output defaults to the system default.
+
+M toggles the two pre-volume input peak bars at lower left (left above
+right). Red indicates near full scale. Up/Down change software volume in
+5-point steps. Volume 0 still monitors input. Mute disables audio entirely.
+Launcher settings persist, playback keys are temporary. Buffers of 20, 40,
+60 and 100 ms are available in the launcher. CLI accepts 10 to 500 ms.
+After the first decoded frame the worker explicitly starts capture, restarts
+after recovery and reopens failed or stalled audio while video remains alive.
+Retrying every two seconds cannot restore a disconnected video node.
+Continuous silent samples are valid and do not trigger retries.
+
+Look for RUNNING in /proc/asound/card1/pcm0c/sub0/status (adjust card ID)
+and around 48000 frames/s per direction in terminal diagnostics. The counters
+measure reads and accepted writes, not physical speaker output. If input
+peaks stay at zero during a loud clip, check source HDMI audio routing.
+If peaks move but speakers are silent, check output selection, mixer and
+volume. For independent arecord testing keep video open using --mute.
+
+Debian tests use ALSA null PCMs with the reported 4800-frame start threshold
+and 1200-frame avail_min, explicit startup, recovery, sample gain, synthetic
+sysfs and a null-to-null worker. Real USB capture, audible output, desktop
+appearance and long-run A/V drift require physical testing.
