@@ -1,4 +1,4 @@
-# Lumenox 0.1.1
+# Lumenox 0.1.2
 
 Low-latency HDMI preview for Linux. Reference setup is an iMac5,1 with a T7400,
 3 GB RAM, RV530 128 MB and a MacroSilicon 345f:2130 on USB 2.0. Use a
@@ -82,12 +82,12 @@ After startup a stalled feed can leave the last frame on screen.
 TurboJPEG uses its runtime SIMD dispatch. The x86-64 build uses baseline
 SSE2. Do not add -march=native on a newer build host. Three persistent
 GL_LUMINANCE8 textures receive Y, Cb and Cr directly. The compatibility
-context uses GLSL 1.20 and preserves aspect ratio with black bars.
+context uses GLSL 1.20 and defaults to preserving aspect ratio with black bars.
 Full-range 601 matches the reported FFmpeg pc/bt470bg stream. Verify using
 a known black-to-white ramp and saturated bars. Use --limited only for
 studio levels and --709 if the source matrix warrants it. The optional
---bicubic mode uses four bilinear fetches for cubic B-spline luma and linear
-chroma. It can soften text. Linear is the default. Vsync is requested off
+--bicubic mode uses nine bilinear fetches for Catmull-Rom luma and linear
+chroma. It can add ringing near edges. Linear is the default. Vsync is requested off
 for latency. Try --vsync for tearing. Drivers can override this choice.
 
 The reported Radeon Textured Video adaptor accepts packed YUY2/UYVY or
@@ -158,3 +158,28 @@ Validate the installed entry with desktop-file-validate from desktop-file-utils.
 The Debian 13 build environment passed CTest and the software GL check.
 Xvfb could not open its local socket here. Launcher appearance, real device
 discovery, menu integration and playback still need a physical desktop test.
+
+### 0.1.2 picture controls
+
+The launcher saves Picture size, Bicubic and Sharpening when starting preview.
+Existing settings default to Fit and sharpening off. The B toggle uses the new
+Catmull-Rom filter in place of the older soft B-spline. A cycles picture size.
+S cycles sharpening from off through 4. Hotkeys affect this session only.
+
+    ./build/lumenox --profile 1080p50 --aspect stretch --bicubic --sharpen 1
+
+The viewport follows the actual drawable on every frame. For a 16:9 source on
+1680 x 1050, fit gives 1680 x 945 with black bars, stretch fills the screen
+and makes circles about 11% taller, and crop fills while hiding 5% per side.
+Use fit for games with controls at the edges. No capture mode changes.
+
+Sharpening adds a bounded four-neighbour luma high-pass. It can exaggerate
+JPEG artifacts. Compare text and motion with B and S while watching show fps
+and skipped counts. Try linear with light sharpening if the GPU struggles.
+The driver may execute both filter paths even when one is disabled.
+
+Debian 13 tests cover viewport geometry, settings round-trip and invalid CLI
+options. Offscreen Mesa GL 2.1 passed --check-gl in fit, stretch and crop
+with default filtering and with --bicubic --sharpen 2. The check requests
+a 960 x 600 window. Actual RV530 speed, picture quality, launcher appearance
+and real HDMI playback of this revision remain unverified.
