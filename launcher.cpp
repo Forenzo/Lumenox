@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "picture.hpp"
 #include <FL/Fl.H>
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
@@ -26,11 +27,13 @@ const char *flags[] = {"--window", "--vsync", "--bicubic",
                        "--mute",   "--709",   "--limited"};
 struct Settings {
   string device, input = "plughw:CARD=Capture,DEV=0", output = "default";
-  int profile = 0;
+  int profile = 0, aspect = 0, sharp = 0;
   bool options[6]{};
   std::vector<string> arguments() const {
-    std::vector<string> args{"--device", device, "--profile", profiles[profile],
-                             "--input",  input,  "--output",  output};
+    std::vector<string> args{
+        "--device", device,          "--profile", profiles[profile],
+        "--input",  input,           "--output",  output,
+        "--aspect", aspects[aspect], "--sharpen", std::to_string(sharp)};
     for (int i = 0; i < 6; i++)
       if (options[i])
         args.emplace_back(flags[i]);
@@ -49,6 +52,14 @@ struct Settings {
         input = v;
       if (key == "output" && !v.empty())
         output = v;
+      try {
+        if (key == "aspect")
+          aspect = aspectIndex(v);
+        if (key == "sharpen")
+          sharp = sharpIndex(v);
+      } catch (
+          const std::invalid_argument &) { /* Ignore malformed saved values. */
+      }
       if (key == "profile")
         for (int i = 0; i < 3; i++)
           if (v == profiles[i])
@@ -60,7 +71,8 @@ struct Settings {
   }
   string encode() const {
     std::ostringstream s;
-    s << "device=" << device << "\nprofile=" << profiles[profile]
+    s << "aspect=" << aspects[aspect] << "\nsharpen=" << sharp
+      << "\ndevice=" << device << "\nprofile=" << profiles[profile]
       << "\ninput=" << input << "\noutput=" << output << "\n";
     for (int i = 0; i < 6; i++)
       s << flags[i] + 2 << "=" << options[i] << "\n";
@@ -147,6 +159,8 @@ int test() {
   a.device = "/dev/video7";
   a.input = "plughw:CARD=X,DEV=0";
   a.profile = 2;
+  a.aspect = 2;
+  a.sharp = 3;
   a.options[1] = true;
   std::istringstream data(a.encode() + "profile=bogus\nunknown=value\n");
   Settings b;
@@ -161,7 +175,7 @@ int test() {
          b.arguments().back() != "--vsync";
 }
 struct Launcher {
-  Fl_Double_Window win{480, 404, "Lumenox"};
+  Fl_Double_Window win{480, 468, "Lumenox"};
   Fl_Box title{24, 14, 430, 36, "Lumenox"};
   Fl_Choice devices{24, 82, 332, 30, "Capture device"};
   Fl_Button refresh{364, 82, 92, 30, "Refresh"};
@@ -170,10 +184,12 @@ struct Launcher {
       {24, 188, 140, 26, "Windowed"}, {170, 188, 140, 26, "VSync"},
       {316, 188, 140, 26, "Bicubic"}, {24, 216, 140, 26, "Mute"},
       {170, 216, 140, 26, "BT.709"},  {316, 216, 140, 26, "Limited range"}};
-  Fl_Input input{24, 274, 260, 28, "ALSA input"};
-  Fl_Input output{296, 274, 160, 28, "ALSA output"};
-  Fl_Box status{24, 308, 432, 30};
-  Fl_Return_Button start{272, 348, 184, 36, "Start preview"};
+  Fl_Choice aspect{24, 270, 208, 30, "Picture size"},
+      sharp{248, 270, 208, 30, "Sharpening"};
+  Fl_Input input{24, 338, 260, 28, "ALSA input"};
+  Fl_Input output{296, 338, 160, 28, "ALSA output"};
+  Fl_Box status{24, 372, 432, 30};
+  Fl_Return_Button start{272, 412, 184, 36, "Start preview"};
   std::vector<Device> list;
   Settings prefs;
   void reload() {
@@ -206,6 +222,8 @@ struct Launcher {
       return;
     prefs.device = list[devices.value()].path;
     prefs.profile = mode.value();
+    prefs.aspect = aspect.value();
+    prefs.sharp = sharp.value();
     prefs.input = input.value();
     prefs.output = output.value();
     if (prefs.input.empty() || prefs.output.empty()) {
@@ -236,8 +254,8 @@ struct Launcher {
     title.align(FL_ALIGN_INSIDE | FL_ALIGN_LEFT);
     title.labelfont(FL_BOLD);
     title.labelsize(24);
-    for (Fl_Widget *w :
-         std::vector<Fl_Widget *>{&devices, &mode, &input, &output})
+    for (Fl_Widget *w : std::vector<Fl_Widget *>{&devices, &mode, &aspect,
+                                                 &sharp, &input, &output})
       w->align(FL_ALIGN_TOP_LEFT);
     status.align(FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
     status.labelsize(13);
@@ -245,6 +263,10 @@ struct Launcher {
     prefs.read(in);
     mode.add("1920 x 1080   50 fps|1920 x 1080   30 fps|1280 x 720   60 fps");
     mode.value(prefs.profile);
+    aspect.add("Fit original|Stretch to screen|Crop to fill");
+    aspect.value(prefs.aspect);
+    sharp.add("Off|1 - Light|2 - Medium|3 - Strong|4 - Maximum");
+    sharp.value(prefs.sharp);
     for (int i = 0; i < 6; i++)
       checks[i].value(prefs.options[i]);
     input.value(prefs.input.c_str());

@@ -6,6 +6,13 @@
 volatile std::sig_atomic_t interrupted = 0;
 void interrupt(int) { interrupted = 1; }
 void test() {
+  auto fit = pictureRect(1680, 1050, 1920, 1080, 0),
+       fill = pictureRect(1680, 1050, 1920, 1080, 1),
+       crop = pictureRect(1680, 1050, 1920, 1080, 2);
+  check(fit.width == 1680 && fit.height == 945 && fill.width == 1680 &&
+            fill.height == 1050 && crop.width == 1867 && crop.height == 1050,
+        "iMac geometry");
+  check(pictureRect(2560, 1080, 1280, 720, 2).height == 1440, "wide crop");
   Mode m = profile("720p60");
   Decoder d;
   Frame f, g;
@@ -49,8 +56,9 @@ int main(int argc, char **argv) try {
       return string(argv[i]);
     };
     if (arg == "--help") {
-      puts(R"(Lumenox 0.1.1
+      puts(R"(Lumenox 0.1.2
  --profile 1080p50|1080p30|720p60  --device /dev/video0
+ --aspect fit|stretch|crop --sharpen 0..4 (A cycles aspect, S cycles sharpening)
  --window --vsync --limited --709 --bicubic
  --mute --input plughw:CARD=Capture,DEV=0 --output default --audio-ms 40
  --seconds N --demo --test --check-gl
@@ -76,6 +84,10 @@ int main(int argc, char **argv) try {
       display.limited = true;
     else if (arg == "--709")
       display.hd = true;
+    else if (arg == "--aspect")
+      display.aspect = aspectIndex(value());
+    else if (arg == "--sharpen")
+      display.sharp = sharpIndex(value());
     else if (arg == "--bicubic")
       display.cubic = true;
     else if (arg == "--mute")
@@ -97,6 +109,8 @@ int main(int argc, char **argv) try {
         "GL check needs full range 601");
   Mode m = profile(preset);
   display.init(m, vsync);
+  if (verify)
+    SDL_SetWindowSize(display.w, 960, 600); // Exercise 16:10 presentation.
   std::signal(SIGINT, interrupt);
   std::signal(SIGTERM, interrupt);
   Workers workers;
@@ -126,6 +140,12 @@ int main(int argc, char **argv) try {
           display.full = !display.full;
           SDL_ShowCursor(!display.full);
         }
+        break;
+      case SDLK_a:
+        display.aspect = (display.aspect + 1) % 3;
+        break;
+      case SDLK_s:
+        display.sharp = (display.sharp + 1) % 5;
         break;
       case SDLK_b:
         display.cubic = !display.cubic;
@@ -157,13 +177,14 @@ int main(int argc, char **argv) try {
       auto c = std::clock();
       char line[512];
       snprintf(line, sizeof line,
-               "Lumenox %s %s %s %s | in %.1f show %.1f fps decode %.2f ms "
+               "Lumenox %s %s %s %s %s sharp=%d | in %.1f show %.1f fps decode "
+               "%.2f ms "
                "swap-age %.2f ms CPU %.1f%% | skipped %lu bad %lu EOI %lu ts "
                "%lu audio-err %lu",
                preset.c_str(), display.limited ? "TV" : "full",
-               display.hd ? "709" : "601", display.cubic ? "cubic" : "linear",
-               (r - rec) / dt, count / dt,
-               d > dec ? (u - us) * .001 / (d - dec) : 0,
+               display.hd ? "709" : "601", display.cubic ? "catmull" : "linear",
+               aspects[display.aspect], display.sharp, (r - rec) / dt,
+               count / dt, d > dec ? (u - us) * .001 / (d - dec) : 0,
                count ? age / count : 0, 100. * (c - cpu) / CLOCKS_PER_SEC / dt,
                stats.skipped.load(), stats.bad.load(), stats.repaired.load(),
                stats.stamp.load(), stats.xruns.load());

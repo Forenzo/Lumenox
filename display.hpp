@@ -2,6 +2,7 @@
 #pragma once
 #define GL_GLEXT_PROTOTYPES
 #include "core.hpp"
+#include "picture.hpp"
 #include <GL/gl.h>
 #include <SDL2/SDL.h>
 struct Display {
@@ -9,6 +10,7 @@ struct Display {
   SDL_GLContext ctx = nullptr;
   GLuint tex[3]{}, program = 0;
   bool full = true, limited = false, hd = false, cubic = false;
+  int aspect = 0, sharp = 0;
   Mode m{};
   ~Display() {
     if (ctx) {
@@ -49,22 +51,39 @@ uniform vec2 size;
 uniform vec3 scale;
 uniform vec4 matrixUV;
 uniform bool smoothY;
+uniform float strength;
+// Catmull-Rom. Combine the two positive central taps using linear sampling.
 vec4 weights(float t){
  float s=1.0-t;
- return vec4(s*s*s,4.0-6.0*t*t+3.0*t*t*t,4.0-6.0*s*s+3.0*s*s*s,t*t*t)/6.0;
+ return vec4(-0.5*t*s*s,1.0+t*t*(1.5*t-2.5),
+             1.0+s*s*(1.5*s-2.5),-0.5*s*t*t);
 }
-float spline(vec2 uv){
+float row(vec3 x,float y,vec3 w){
+ return dot(w,vec3(texture2D(Y,vec2(x.x,y)).r,
+                   texture2D(Y,vec2(x.y,y)).r,texture2D(Y,vec2(x.z,y)).r));
+}
+float catmull(vec2 uv){
  vec2 p=uv*size-0.5;
  vec4 a=weights(fract(p.x)),b=weights(fract(p.y));
- vec2 g=vec2(a.x+a.y,b.x+b.y);
- vec2 lo=(floor(p)-0.5+vec2(a.y,b.y)/g)/size;
- vec2 hi=(floor(p)+1.5+vec2(a.w,b.w)/(1.0-g))/size;
- return mix(mix(texture2D(Y,hi).r,texture2D(Y,vec2(lo.x,hi.y)).r,g.x),
- mix(texture2D(Y,vec2(hi.x,lo.y)).r,texture2D(Y,lo).r,g.x),g.y);
+ vec2 g=vec2(a.y+a.z,b.y+b.z);
+ vec2 center=floor(p)+0.5;
+ vec2 mid=center+vec2(a.z,b.z)/g;
+ vec3 x=vec3(center.x-1.0,mid.x,center.x+2.0)/size.x;
+ vec3 y=vec3(center.y-1.0,mid.y,center.y+2.0)/size.y;
+ vec3 w=vec3(a.x,g.x,a.w);
+ return dot(vec3(b.x,g.y,b.w),vec3(row(x,y.x,w),row(x,y.y,w),row(x,y.z,w)));
 }
 void main(){
  vec2 uv=gl_TexCoord[0].xy;
- float y=((smoothY?spline(uv):texture2D(Y,uv).r)-scale.x)*scale.y;
+ float base=texture2D(Y,uv).r;
+ float luma=smoothY?catmull(uv):base;
+ if(strength>0.0){
+  vec2 dx=vec2(1.0/size.x,0.0),dy=vec2(0.0,1.0/size.y);
+  float nearAvg=0.25*(texture2D(Y,uv-dx).r+texture2D(Y,uv+dx).r+
+                      texture2D(Y,uv-dy).r+texture2D(Y,uv+dy).r);
+  luma+=strength*clamp(base-nearAvg,-0.06,0.06);
+ }
+ float y=(luma-scale.x)*scale.y;
  vec2 c=(vec2(texture2D(U,uv).r,texture2D(V,uv).r)-128.0/255.0)*scale.z;
  gl_FragColor=vec4(vec3(y)+vec3(matrixUV.x*c.y,dot(matrixUV.yz,c),matrixUV.w*c.x),1.0);
 }
@@ -124,9 +143,10 @@ void main(){
     else
       glUniform4f(loc("matrixUV"), 1.402, -.344136, -.714136, 1.772);
     glUniform1i(loc("smoothY"), cubic);
+    glUniform1f(loc("strength"), sharp * 0.25f);
     int x, y;
     SDL_GL_GetDrawableSize(w, &x, &y);
-    int a = std::min(x, y * 16 / 9), b = std::min(y, x * 9 / 16);
+    auto [a, b] = pictureRect(x, y, m.w, m.h, aspect);
     glViewport((x - a) / 2, (y - b) / 2, a, b);
     glClear(GL_COLOR_BUFFER_BIT);
     glBegin(GL_QUADS);
@@ -140,6 +160,12 @@ void main(){
     glVertex2f(-1, 1);
     glEnd();
     if (verify) {
+      if (x == 960 && y == 600) {
+        unsigned char edge[4];
+        glReadPixels(900, 5, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, edge);
+        check(aspect == 0 ? edge[0] < 10 : edge[0] > 245,
+              "16:10 bar placement");
+      }
       for (int i = 0; i < 8; i++) {
         unsigned char px[4];
         glReadPixels((x - a) / 2 + (2 * i + 1) * a / 16, y / 2, 1, 1, GL_RGBA,
