@@ -1,0 +1,117 @@
+# Lumenox 0.1
+
+Low-latency HDMI preview for Linux. Reference setup is an iMac5,1 with a T7400,
+3 GB RAM, RV530 128 MB and a MacroSilicon 345f:2130 on USB 2.0. Use a
+single-plane V4L2 MJPG node delivering baseline YCbCr 4:2:2, progressive 16:9.
+No recording, source switching during playback or automatic reconnect in 0.1.
+
+## Debian 13 quick start
+
+Close FFplay and other camera users. Run as your desktop user in the extracted folder.
+
+    ./install-debian.sh
+    ./build/lumenox --check-gl
+    ./build/lumenox --profile 1080p50
+
+The script uses sudo for apt, runs CTest, then installs ~/.local/bin/lumenox.
+Remove that binary to uninstall. No service or device rules are installed.
+For a manual build with dependencies from install-debian.sh already present, run
+
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build -j2
+    ctest --test-dir build --output-on-failure
+    ./build/lumenox --demo --window
+
+F toggles fullscreen, B toggles luma filtering, R toggles full/limited range,
+C toggles 601/709, Q or Escape exits. Diagnostics go to stderr and the window
+title once per second. Use F to see the title during a fullscreen run.
+Use --help for switches. Profiles are selected at launch.
+
+    ./build/lumenox --profile 720p60 --vsync
+    ./build/lumenox --profile 1080p30 --window --mute
+    ./build/lumenox --device /dev/video0 --input plughw:CARD=Capture,DEV=0 --output default --audio-ms 60
+
+Use v4l2-ctl --list-devices and arecord -l (optional v4l-utils and alsa-utils)
+if paths change. Check user access and close other clients if busy.
+Audio opens 48 kHz stereo S16_LE using ALSA conversion where supported.
+Start at low speaker volume. The 40 ms default is a requested buffer per PCM.
+Increase for crackling or try 20 for lower delay. The desktop sound server
+may buffer further. Stream clocks run independently. Drift can cause xruns
+or A/V offset. There is no adaptive resampling or lip-sync adjustment.
+Audio setup failure leaves video running. Reopen after unplugging.
+
+## Video path and trade-offs
+
+The worker queues four MMAP buffers, drains up to one pool per poll and
+decodes the newest valid completion in place before requeueing. The graphics
+thread exchanges ownership of reusable frames through one replaceable slot.
+USB and display queues can still add delay. Missing final FF D9 triggers
+a scratch copy with EOI appended. This cannot recover lost scan data.
+Decoder warnings reject damaged frames. MJPEG with other sampling is rejected.
+After startup a stalled feed can leave the last frame on screen.
+
+TurboJPEG uses its runtime SIMD dispatch. The x86-64 build uses baseline
+SSE2. Do not add -march=native on a newer build host. Three persistent
+GL_LUMINANCE8 textures receive Y, Cb and Cr directly. The compatibility
+context uses GLSL 1.20 and preserves aspect ratio with black bars.
+Full-range 601 matches the reported FFmpeg pc/bt470bg stream. Verify using
+a known black-to-white ramp and saturated bars. Use --limited only for
+studio levels and --709 if the source matrix warrants it. The optional
+--bicubic mode uses four bilinear fetches for cubic B-spline luma and linear
+chroma. It can soften text. Linear is the default. Vsync is requested off
+for latency. Try --vsync for tearing. Drivers can override this choice.
+
+The reported Radeon Textured Video adaptor accepts packed YUY2/UYVY or
+planar 4:2:0 I420/YV12. Planar 4:2:2 needs repacking or vertical chroma
+reduction plus range validation. XVideo is deferred. This build requires
+working desktop GL 2.1, including non-power-of-two textures. If startup
+fails, check glxinfo -B and the printed shader log.
+
+## Validation and benchmark
+
+CTest covers generated JPEG decoding, size rejection, missing EOI, stale
+frame replacement, invalid profiles and simulated ioctls with real file-backed
+mappings, duplicate timestamps, a flagged buffer and buffer return.
+Run these additional checks in a graphical session.
+
+    ./build/lumenox --check-gl
+    ./build/lumenox --check-gl --bicubic --profile 720p60
+    ./build/lumenox --demo --window --seconds 10
+
+The first two read back the centres of eight synthetic bars. Demo repeatedly
+decodes a single JPEG and omits USB and audio. For the physical benchmark,
+set a 1080p HDMI source, use repeatable scrolling and detailed motion, and run
+
+    for p in 1080p50 720p60 1080p30; do
+      ./build/lumenox --profile "$p" --seconds 65 2>"$p.log"
+    done
+
+Ignore the first five seconds. Compare in and show rates, skipped and bad
+counter changes, mean decode and swap-age. Repeat with --mute and --vsync
+separately. Use /usr/bin/time -v if installed for peak RSS. CPU 100% is one
+logical core. Divide by two for the T7400 share of total capacity.
+Rates count dequeued buffers and returned swaps. Repeated source frames
+and compositor drops are invisible. Cumulative skipped combines discarded
+valid buffers and overwritten decoded frames. Bad counts flagged buffers
+and decode failures. EOI counts repair attempts, ts counts non-increasing
+driver times and audio-err counts recovery attempts. Timing uses steady_clock.
+Swap-age spans decode start to swap return, excluding earlier queues and
+physical scanout. To measure end-to-end delay, film a split HDMI frame
+counter on a reference display and the iMac together at high frame rate.
+Report median and worst difference over multiple samples, including reference
+display uncertainty.
+
+Build validation used Debian 13 amd64, GCC 14.2 and locally staged Debian
+development packages. CTest and offscreen llvmpipe Mesa 25.0.7 GL 2.1 /
+GLSL 120 bar checks passed. Physical capture, audio, fullscreen timing,
+the Radeon shader compiler and iMac performance remain unverified.
+
+## License and references
+
+Original code released under GPL-2.0-or-later, see COPYING. SDL2, ALSA,
+OpenGL and libjpeg-turbo are system dependencies under their own licenses.
+No OBS sources are bundled or copied. Reviewed the GPL-2.0-or-later headers,
+MMAP setup, dequeue/requeue and timestamp handling, and FFmpeg decoder in
+[OBS Studio 31.0.3](https://github.com/obsproject/obs-studio/tree/31.0.3/plugins/linux-v4l2)
+(v4l2-helpers.c, v4l2-input.c and v4l2-decoder.c). Lumenox uses native ioctls,
+TurboJPEG and arrival-based presentation without libobs.
