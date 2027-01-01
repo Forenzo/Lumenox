@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "core.hpp"
+#include "audio.hpp"
 #include "display.hpp"
 #include <csignal>
 #include <ctime>
@@ -44,8 +44,8 @@ struct Workers {
   }
 };
 int main(int argc, char **argv) try {
-  string source = "/dev/video0", preset = "1080p50",
-         input = "plughw:CARD=Capture,DEV=0", output = "default";
+  string source = "/dev/video0", preset = "1080p50", input = "auto",
+         output = "default";
   Display display;
   bool demo = false, verify = false, audio = true;
   int secondsLimit = 0, latency = 40, vsync = 0;
@@ -56,11 +56,12 @@ int main(int argc, char **argv) try {
       return string(argv[i]);
     };
     if (arg == "--help") {
-      puts(R"(Lumenox 0.1.2
+      puts(R"(Lumenox 0.1.3
  --profile 1080p50|1080p30|720p60  --device /dev/video0
  --aspect fit|stretch|crop --sharpen 0..4 (A cycles aspect, S cycles sharpening)
  --window --vsync --limited --709 --bicubic
- --mute --input plughw:CARD=Capture,DEV=0 --output default --audio-ms 40
+ --mute --input auto --output default --audio-ms 40 --volume 0..100 --meters
+ M meters | Up/Down volume
  --seconds N --demo --test --check-gl
  F fullscreen | B filtering | R range | C matrix | Q or Esc quit)");
       return 0;
@@ -92,7 +93,15 @@ int main(int argc, char **argv) try {
       display.cubic = true;
     else if (arg == "--mute")
       audio = false;
-    else if (arg == "--input")
+    else if (arg == "--meters")
+      display.meters = true;
+    else if (arg == "--volume") {
+      auto v = value();
+      check(!v.empty() && v.find_first_not_of("0123456789") == string::npos &&
+                std::stoi(v) <= 100,
+            "Volume must be 0..100");
+      audio::levels.volume = std::stoi(v);
+    } else if (arg == "--input")
       input = value();
     else if (arg == "--output")
       output = value();
@@ -116,7 +125,9 @@ int main(int argc, char **argv) try {
   Workers workers;
   workers.video = std::thread(produce, m, source, demo);
   if (audio && !demo)
-    workers.audio = std::thread(monitorAudio, input, output, latency);
+    workers.audio = std::thread(audio::monitor, source, input, output, latency);
+  unsigned long oldIn = 0, oldOut = 0;
+  auto meterTime = Clock::now();
   Frame f;
   auto start = Clock::now(), last = start;
   auto cpu = std::clock();
@@ -130,6 +141,15 @@ int main(int argc, char **argv) try {
       if (e.type != SDL_KEYDOWN || e.key.repeat)
         continue;
       switch (e.key.keysym.sym) {
+      case SDLK_m:
+        display.meters = !display.meters;
+        break;
+      case SDLK_UP:
+        audio::levels.volume = std::min(100, audio::levels.volume.load() + 5);
+        break;
+      case SDLK_DOWN:
+        audio::levels.volume = std::max(0, audio::levels.volume.load() - 5);
+        break;
       case SDLK_q:
       case SDLK_ESCAPE:
         stats.stop = true;
@@ -159,6 +179,11 @@ int main(int argc, char **argv) try {
       }
     }
     if (latest.take(f)) {
+      if (Clock::now() - meterTime >= milliseconds(80)) {
+        for (int i = 0; i < 2; i++)
+          display.peaks[i] = audio::levels.peak[i].exchange(0);
+        meterTime = Clock::now();
+      }
       display.draw(f, verify);
       ++count;
       ++total;
@@ -188,6 +213,18 @@ int main(int argc, char **argv) try {
                count ? age / count : 0, 100. * (c - cpu) / CLOCKS_PER_SEC / dt,
                stats.skipped.load(), stats.bad.load(), stats.repaired.load(),
                stats.stamp.load(), stats.xruns.load());
+      auto &lv = audio::levels;
+      auto received = lv.frames.load(), written = lv.written.load();
+      char detail[180];
+      snprintf(detail, sizeof detail,
+               "Audio %s %.0f/%.0f frames/s in/out L/R %.1f/%.1f%% vol %d%%",
+               lv.state.load(), (received - oldIn) / dt,
+               (written - oldOut) / dt, display.peaks[0] / 327.68,
+               display.peaks[1] / 327.68, lv.volume.load());
+      oldIn = received;
+      oldOut = written;
+      strncat(line, " | ", sizeof(line) - strlen(line) - 1);
+      strncat(line, detail, sizeof(line) - strlen(line) - 1);
       fprintf(stderr, "%s\n", line);
       SDL_SetWindowTitle(display.w, line);
       last = now;
